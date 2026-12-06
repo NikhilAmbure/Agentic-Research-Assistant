@@ -86,3 +86,5 @@ psycopg==3.3.9
 psycopg-binary==3.3.9
 psycopg-pool==3.3.3
 redis==8.1.0
+gunicorn>=22.0
+whitenoise>=6.6
