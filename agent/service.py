@@ -11,8 +11,11 @@ from psycopg_pool import ConnectionPool
 
 from .graph import build_graph
 
-def thread_config(thread_id: str) -> dict:
-    return {"configurable": {"thread_id": str(thread_id)}, "max_concurrency": 10}
+def thread_config(thread_id: str, callbacks: list | None = None) -> dict:
+    cfg = {"configurable": {"thread_id": str(thread_id)}, "max_concurrency": 10}
+    if callbacks:
+        cfg["callbacks"] = callbacks
+    return cfg
 
 
 _pool = None

@@ -41,6 +41,8 @@ INSTALLED_APPS = [
     'django.contrib.sessions',
     'django.contrib.messages',
     'django.contrib.staticfiles',
+    'rest_framework',
+    'rest_framework.authtoken',
     'chat',
 ]
 
@@ -83,8 +85,28 @@ if DATABASE_URL:
     DATABASES = {
         "default": dj_database_url.parse(DATABASE_URL, conn_max_age=600, ssl_require=False)
     }
+else:
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.sqlite3",
+            "NAME": BASE_DIR / "db.sqlite3",
+        }
+    }
 
-REST_FRAMEWORK = {"DEFAULT_THROTTLE_RATES": {"research_start": "5/hour"}}
+REQUIRE_AUTH = os.getenv("REQUIRE_AUTH", "false").lower() in ("1", "true", "yes")
+REPORT_CACHE_TTL = int(os.getenv("REPORT_CACHE_TTL", "86400"))
+OPENAI_INPUT_USD_PER_MTOK = os.getenv("OPENAI_INPUT_USD_PER_MTOK", "0.15")
+OPENAI_OUTPUT_USD_PER_MTOK = os.getenv("OPENAI_OUTPUT_USD_PER_MTOK", "0.60")
+
+REST_FRAMEWORK = {
+    "DEFAULT_AUTHENTICATION_CLASSES": [
+        "rest_framework.authentication.TokenAuthentication",
+    ],
+    "DEFAULT_THROTTLE_RATES": {
+        "research_start": os.getenv("THROTTLE_ANON_RATE", "5/hour"),
+        "research_start_user": os.getenv("THROTTLE_USER_RATE", "20/hour"),
+    },
+}
 
 
 # Password validation
