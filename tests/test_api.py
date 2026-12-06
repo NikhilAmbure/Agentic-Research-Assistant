@@ -193,3 +193,10 @@ def test_issue_token_command():
     assert len(key) >= 20
     token = Token.objects.get(key=key)
     assert token.user.username == "cli_user"
+
+
+def test_demo_page_renders():
+    client = APIClient()
+    resp = client.get("/demo/")
+    assert resp.status_code == 200
+    assert b"Agentic Research Assistant" in resp.content

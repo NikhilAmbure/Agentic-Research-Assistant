@@ -1,0 +1,445 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Agentic Research Assistant</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.2/marked.min.js"></script>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --card: #ffffff;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --muted: #64748b;
+      --primary: #2563eb;
+      --primary-hover: #1d4ed8;
+      --danger: #dc2626;
+      --warn-bg: #fef3c7;
+      --warn-text: #92400e;
+      --ok-bg: #dcfce7;
+      --ok-text: #166534;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    .container {
+      max-width: 900px;
+      margin: 2rem auto;
+      padding: 0 1rem;
+    }
+    h1 { margin-bottom: 0.25rem; font-size: 1.75rem; }
+    .subtitle { color: var(--muted); margin-top: 0; margin-bottom: 1.5rem; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 1.25rem;
+      margin-bottom: 1rem;
+    }
+    .row { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center; }
+    input[type="text"], input[type="password"], textarea {
+      width: 100%;
+      padding: 0.6rem 0.75rem;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      font-size: 0.95rem;
+      font-family: inherit;
+    }
+    .grow { flex: 1; min-width: 220px; }
+    button {
+      padding: 0.6rem 1rem;
+      border: none;
+      border-radius: 6px;
+      background: var(--primary);
+      color: #fff;
+      font-size: 0.95rem;
+      cursor: pointer;
+      font-weight: 500;
+    }
+    button:hover { background: var(--primary-hover); }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+    button.secondary { background: #475569; }
+    button.danger { background: var(--danger); }
+    .badge {
+      display: inline-block;
+      padding: 0.2rem 0.6rem;
+      border-radius: 999px;
+      font-size: 0.8rem;
+      font-weight: 600;
+      background: #e0f2fe;
+      color: #0369a1;
+    }
+    .badge.cache { background: var(--ok-bg); color: var(--ok-text); }
+    .badge.warn { background: var(--warn-bg); color: var(--warn-text); }
+    .badge.error { background: #fee2e2; color: #991b1b; }
+    .meta { font-size: 0.85rem; color: var(--muted); margin-top: 0.5rem; }
+    .alert {
+      padding: 0.75rem 1rem;
+      border-radius: 6px;
+      margin-bottom: 0.75rem;
+      font-size: 0.9rem;
+    }
+    .alert-warn { background: var(--warn-bg); color: var(--warn-text); }
+    .alert-error { background: #fee2e2; color: #991b1b; }
+    .markdown {
+      border-top: 1px solid var(--border);
+      padding-top: 1rem;
+      margin-top: 1rem;
+    }
+    .markdown h1, .markdown h2, .markdown h3 { margin-top: 1.25rem; }
+    .runs-list { list-style: none; padding: 0; margin: 0.5rem 0 0; }
+    .runs-list li {
+      padding: 0.5rem 0;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 0.5rem;
+    }
+    .runs-list li:last-child { border-bottom: none; }
+    .link-btn {
+      background: none;
+      color: var(--primary);
+      padding: 0;
+      font-size: 0.9rem;
+      text-align: left;
+    }
+    .link-btn:hover { background: none; text-decoration: underline; }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>Agentic Research Assistant</h1>
+    <p class="subtitle">Multi-agent web research with sentence-level fact-checking and human-in-the-loop review.</p>
+
+    <div class="card">
+      <div class="row" style="margin-bottom: 0.75rem;">
+        <input id="tokenInput" type="password" class="grow" placeholder="Optional API token (stored in sessionStorage)" />
+        <button id="saveTokenBtn" class="secondary" type="button">Save Token</button>
+      </div>
+      <div class="row">
+        <input id="topicInput" type="text" class="grow" placeholder="Enter a research topic (5–300 chars)..." />
+        <button id="startBtn" type="button">Start Research</button>
+      </div>
+    </div>
+
+    <div id="pastRunsCard" class="card hidden">
+      <strong>Past Runs</strong>
+      <ul id="pastRunsList" class="runs-list"></ul>
+    </div>
+
+    <div id="statusCard" class="card hidden">
+      <div class="row" style="justify-content: space-between;">
+        <div>
+          <span id="statusBadge" class="badge">queued</span>
+          <span id="cacheBadge" class="badge cache hidden">served from cache</span>
+          <span id="stepText" style="margin-left: 0.5rem; font-weight: 500;"></span>
+        </div>
+        <button id="retryBtn" class="danger hidden" type="button">Retry</button>
+      </div>
+      <div id="usageText" class="meta hidden"></div>
+      <div id="errorAlert" class="alert alert-error hidden" style="margin-top: 0.75rem;"></div>
+    </div>
+
+    <div id="reviewCard" class="card hidden">
+      <div class="row" style="justify-content: space-between; margin-bottom: 0.75rem;">
+        <strong>Review Draft</strong>
+        <div class="row">
+          <button id="approveBtn" type="button">Approve</button>
+          <button id="rejectBtn" class="danger" type="button">Reject with Feedback</button>
+        </div>
+      </div>
+      <textarea id="feedbackInput" rows="2" placeholder="Feedback if rejecting (required for reject)..."></textarea>
+      <div id="warningsBox" style="margin-top: 0.75rem;"></div>
+      <div id="issuesBox" style="margin-top: 0.5rem;"></div>
+      <div id="draftViewer" class="markdown"></div>
+    </div>
+
+    <div id="finalCard" class="card hidden">
+      <div class="row" style="justify-content: space-between;">
+        <strong>Approved Report</strong>
+        <button id="copyBtn" class="secondary" type="button">Copy Markdown</button>
+      </div>
+      <div id="finalWarningsBox" style="margin-top: 0.75rem;"></div>
+      <div id="finalViewer" class="markdown"></div>
+    </div>
+  </div>
+
+  <script>
+    const STEP_LABELS = {
+      input_guard: "Checking topic...",
+      orchestrator: "Planning research questions...",
+      researcher: "Searching the web...",
+      analyst: "Extracting verified claims...",
+      writer: "Drafting report...",
+      fact_checker: "Fact-checking claims...",
+      reviser: "Revising flagged sentences...",
+      output_guard: "Running output checks...",
+      human_gate: "Waiting for human review..."
+    };
+
+    let currentThreadId = null;
+    let pollTimer = null;
+    let finalMarkdown = "";
+
+    const tokenInput = document.getElementById("tokenInput");
+    const topicInput = document.getElementById("topicInput");
+    const startBtn = document.getElementById("startBtn");
+    const statusCard = document.getElementById("statusCard");
+    const statusBadge = document.getElementById("statusBadge");
+    const cacheBadge = document.getElementById("cacheBadge");
+    const stepText = document.getElementById("stepText");
+    const retryBtn = document.getElementById("retryBtn");
+    const usageText = document.getElementById("usageText");
+    const errorAlert = document.getElementById("errorAlert");
+    const reviewCard = document.getElementById("reviewCard");
+    const draftViewer = document.getElementById("draftViewer");
+    const warningsBox = document.getElementById("warningsBox");
+    const issuesBox = document.getElementById("issuesBox");
+    const feedbackInput = document.getElementById("feedbackInput");
+    const finalCard = document.getElementById("finalCard");
+    const finalViewer = document.getElementById("finalViewer");
+    const finalWarningsBox = document.getElementById("finalWarningsBox");
+    const pastRunsCard = document.getElementById("pastRunsCard");
+    const pastRunsList = document.getElementById("pastRunsList");
+
+    tokenInput.value = sessionStorage.getItem("api_token") || "";
+
+    function authHeaders() {
+      const h = { "Content-Type": "application/json" };
+      const tok = sessionStorage.getItem("api_token");
+      if (tok) h["Authorization"] = `Token ${tok}`;
+      return h;
+    }
+
+    function stopPolling() {
+      if (pollTimer) {
+        clearInterval(pollTimer);
+        pollTimer = null;
+      }
+    }
+
+    function friendlyStep(steps) {
+      if (!Array.isArray(steps) || steps.length === 0) return "";
+      return steps.map(s => STEP_LABELS[s] || s).join(", ");
+    }
+
+    function renderWarnings(container, warnings) {
+      container.innerHTML = "";
+      (warnings || []).forEach(w => {
+        const div = document.createElement("div");
+        div.className = "alert alert-warn";
+        div.textContent = w;
+        container.appendChild(div);
+      });
+    }
+
+    function renderIssues(container, issues) {
+      container.innerHTML = "";
+      if (!issues || issues.length === 0) return;
+      const ul = document.createElement("ul");
+      ul.style.fontSize = "0.88rem";
+      issues.forEach(i => {
+        const li = document.createElement("li");
+        li.textContent = `[${i.citation}] ${i.sentence} — ${i.problem}`;
+        ul.appendChild(li);
+      });
+      container.appendChild(ul);
+    }
+
+    function renderUsage(usage) {
+      if (!usage) {
+        usageText.classList.add("hidden");
+        return;
+      }
+      usageText.textContent =
+        `Tokens: ${usage.prompt_tokens} in / ${usage.completion_tokens} out | ` +
+        `Est. cost: $${usage.estimated_cost_usd} | Tavily searches: ${usage.tavily_searches}`;
+      usageText.classList.remove("hidden");
+    }
+
+    function renderState(data) {
+      statusCard.classList.remove("hidden");
+      statusBadge.textContent = data.status;
+      statusBadge.className = "badge";
+      cacheBadge.classList.toggle("hidden", !data.from_cache);
+      retryBtn.classList.add("hidden");
+      errorAlert.classList.add("hidden");
+      reviewCard.classList.add("hidden");
+      finalCard.classList.add("hidden");
+      renderUsage(data.usage);
+
+      if (data.status === "queued" || data.status === "running") {
+        stepText.textContent = data.step ? friendlyStep(data.step) : "Queued...";
+      } else if (data.status === "awaiting_review") {
+        stopPolling();
+        stepText.textContent = "Ready for your review";
+        reviewCard.classList.remove("hidden");
+        renderWarnings(warningsBox, data.warnings);
+        renderIssues(issuesBox, data.unresolved_issues);
+        draftViewer.innerHTML = marked.parse(data.draft || "");
+      } else if (data.status === "approved") {
+        stopPolling();
+        stepText.textContent = "Completed";
+        finalCard.classList.remove("hidden");
+        finalMarkdown = data.report || "";
+        renderWarnings(finalWarningsBox, data.warnings);
+        finalViewer.innerHTML = marked.parse(finalMarkdown);
+        loadPastRuns();
+      } else if (data.status === "blocked") {
+        stopPolling();
+        statusBadge.classList.add("warn");
+        stepText.textContent = "Blocked by input guard";
+        errorAlert.textContent = data.reason || "Topic blocked.";
+        errorAlert.classList.remove("hidden");
+      } else if (data.status === "failed") {
+        stopPolling();
+        statusBadge.classList.add("error");
+        stepText.textContent = "Failed";
+        errorAlert.textContent = `Error: ${data.error || "Unknown error"}`;
+        errorAlert.classList.remove("hidden");
+        retryBtn.classList.remove("hidden");
+      }
+    }
+
+    async function pollStatus() {
+      if (!currentThreadId) return;
+      const res = await fetch(`/api/research/${currentThreadId}/`, { headers: authHeaders() });
+      if (!res.ok) return;
+      const data = await res.json();
+      renderState(data);
+    }
+
+    function startPolling() {
+      stopPolling();
+      pollStatus();
+      pollTimer = setInterval(pollStatus, 3000);
+    }
+
+    async function loadPastRuns() {
+      const tok = sessionStorage.getItem("api_token");
+      if (!tok) {
+        pastRunsCard.classList.add("hidden");
+        return;
+      }
+      const res = await fetch("/api/research/", { headers: authHeaders() });
+      if (!res.ok) {
+        pastRunsCard.classList.add("hidden");
+        return;
+      }
+      const runs = await res.json();
+      pastRunsList.innerHTML = "";
+      runs.forEach(r => {
+        const li = document.createElement("li");
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "link-btn";
+        btn.textContent = r.topic;
+        btn.onclick = () => {
+          currentThreadId = r.thread_id;
+          startPolling();
+        };
+        const span = document.createElement("span");
+        span.className = "badge";
+        span.textContent = r.status;
+        li.appendChild(btn);
+        li.appendChild(span);
+        pastRunsList.appendChild(li);
+      });
+      pastRunsCard.classList.toggle("hidden", runs.length === 0);
+    }
+
+    document.getElementById("saveTokenBtn").onclick = () => {
+      const tok = tokenInput.value.trim();
+      if (tok) sessionStorage.setItem("api_token", tok);
+      else sessionStorage.removeItem("api_token");
+      loadPastRuns();
+    };
+
+    startBtn.onclick = async () => {
+      const topic = topicInput.value.trim();
+      if (!topic) return;
+      stopPolling();
+      const res = await fetch("/api/research/", {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify({ topic })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        statusCard.classList.remove("hidden");
+        statusBadge.textContent = "error";
+        statusBadge.className = "badge error";
+        errorAlert.textContent = JSON.stringify(data);
+        errorAlert.classList.remove("hidden");
+        return;
+      }
+      currentThreadId = data.thread_id;
+      if (data.from_cache) {
+        renderState(data);
+      } else {
+        renderState({ status: "queued" });
+        startPolling();
+      }
+    };
+
+    document.getElementById("approveBtn").onclick = async () => {
+      if (!currentThreadId) return;
+      const res = await fetch(`/api/research/${currentThreadId}/review/`, {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify({ action: "approve" })
+      });
+      if (res.ok) {
+        renderState({ status: "running" });
+        startPolling();
+      }
+    };
+
+    document.getElementById("rejectBtn").onclick = async () => {
+      if (!currentThreadId) return;
+      const feedback = feedbackInput.value.trim();
+      if (!feedback) {
+        alert("Please enter feedback when rejecting.");
+        return;
+      }
+      const res = await fetch(`/api/research/${currentThreadId}/review/`, {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify({ action: "reject", feedback })
+      });
+      if (res.ok) {
+        feedbackInput.value = "";
+        renderState({ status: "running" });
+        startPolling();
+      }
+    };
+
+    retryBtn.onclick = async () => {
+      if (!currentThreadId) return;
+      const res = await fetch(`/api/research/${currentThreadId}/retry/`, {
+        method: "POST",
+        headers: authHeaders()
+      });
+      if (res.ok) {
+        renderState({ status: "running" });
+        startPolling();
+      }
+    };
+
+    document.getElementById("copyBtn").onclick = async () => {
+      if (!finalMarkdown) return;
+      await navigator.clipboard.writeText(finalMarkdown);
+    };
+
+    loadPastRuns();
+  </script>
+</body>
+</html>

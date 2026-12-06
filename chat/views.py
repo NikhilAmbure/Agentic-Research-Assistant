@@ -2,6 +2,7 @@ import uuid
 
 from django.conf import settings
 from django.core.cache import cache
+from django.shortcuts import render
 from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 from rest_framework.throttling import AnonRateThrottle, UserRateThrottle
@@ -187,3 +188,7 @@ class ResearchRetryView(APIView):
         run.save(update_fields=["error", "status", "updated_at"])
         retry_research.delay(str(thread_id))
         return Response({"thread_id": str(thread_id), "status": "running"}, status=202)
+
+
+def demo_view(request):
+    return render(request, "chat/demo.html")
