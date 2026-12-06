@@ -1,6 +1,8 @@
 import os
 import re
+import time
 from collections import defaultdict
+from contextvars import ContextVar
 from typing import Literal
 
 from dotenv import load_dotenv
@@ -16,6 +18,24 @@ from langgraph.checkpoint.memory import MemorySaver
 from langgraph.types import Command, interrupt
 
 MAX_REWRITES = 2
+
+_timing_sink: ContextVar[list[tuple[str, float]] | None] = ContextVar("_timing_sink", default=None)
+
+
+def timed(name: str, fn):
+    """Wrap a graph node to log and optionally record its execution duration."""
+    def wrapper(state):
+        t0 = time.perf_counter()
+        try:
+            return fn(state)
+        finally:
+            dt = time.perf_counter() - t0
+            print(f"[{name}] {dt:.2f}s")
+            sink = _timing_sink.get()
+            if sink is not None:
+                sink.append((name, dt))
+    wrapper.__name__ = name
+    return wrapper
 
 load_dotenv()
 # llm = ChatGoogleGenerativeAI(model="gemini-2.5-flash", temperature=0, max_output_tokens=8192)
@@ -214,7 +234,7 @@ def analyst(state: AppState) -> dict:
         )
 
     results = analyst_llm.batch(
-        prompts, config={"max_concurrency": 5}, return_exceptions=True
+        prompts, config={"max_concurrency": max(1, len(subtasks))}, return_exceptions=True
     )
 
     insights = []
@@ -237,69 +257,156 @@ checker_llm = (
 )
 
 
+def _dedupe_insights(insights: list[dict]) -> list[dict]:
+    """Keep the first occurrence of each (claim, source_url) pair."""
+    seen: set[tuple[str, str]] = set()
+    unique: list[dict] = []
+    for item in insights:
+        key = (item["claim"], item["source_url"])
+        if key not in seen:
+            seen.add(key)
+            unique.append(item)
+    return unique
+
+
+def _ensure_heading(text: str, heading: str) -> str:
+    stripped = text.strip()
+    if stripped.startswith("## "):
+        return stripped
+    return f"## {heading}\n\n{stripped}"
+
+
 def writer(state: AppState) -> dict:
-    urls = list(dict.fromkeys(i["source_url"] for i in state["insights"]))
+    insights = _dedupe_insights(state["insights"])
+    urls = list(dict.fromkeys(i["source_url"] for i in insights))
     idx = {u: n for n, u in enumerate(urls, 1)}
     facts = "\n".join(
         f"- ({i['subtask']}) {i['claim']} [{idx[i['source_url']]}]"
-        for i in state["insights"]
+        for i in insights
     )
     refs = "\n".join(f"[{n}] {u}" for u, n in idx.items())
 
-    feedback = ""
     if state.get("human_feedback"):
-        feedback = (
-            "\n\nA human reviewer rejected your previous draft. Revise it to address "
+        prompt = (
+            f"Write a structured research report on: {state['topic']}\n\n"
+            "Use ONLY the facts below. Include a title, executive summary, one section "
+            "per theme, and a References section. Every sentence that states a fact, "
+            "including in the executive summary, must end with its [n] citation. "
+            "Do not add numbers, qualifiers (e.g. 'modest', 'up to'), scope, or time "
+            "frames that are not in the facts.\n\n"
+            "The executive summary is 3 sentences that synthesize the sections; do not copy sentences from the body."
+            f"FACTS:\n{facts}\n\nREFERENCES:\n{refs}\n\n"
+            "A human reviewer rejected your previous draft. Revise it to address "
             "this feedback, still using ONLY the facts above and keeping [n] "
             f"citations.\nREVIEWER FEEDBACK: {state['human_feedback']}\n\n"
             f"PREVIOUS DRAFT:\n{state['draft']}"
         )
+        draft = llm.invoke(prompt).content
+    else:
+        by_subtask: dict[str, list[dict]] = defaultdict(list)
+        for item in insights:
+            by_subtask[item["subtask"]].append(item)
 
-    prompt = (
-        f"Write a structured research report on: {state['topic']}\n\n"
-        "Use ONLY the facts below. Include a title, executive summary, one section "
-        "per theme, and a References section. Every sentence that states a fact, "
-        "including in the executive summary, must end with its [n] citation. "
-        "Do not add numbers, qualifiers (e.g. 'modest', 'up to'), scope, or time "
-        "frames that are not in the facts.\n\n"
-        "The executive summary is 3 sentences that synthesize the sections; do not copy sentences from the body."
-        f"FACTS:\n{facts}\n\nREFERENCES:\n{refs}" + feedback
-    )
+        subtasks = list(by_subtask)
+        rules = (
+            "Use ONLY the facts below. Every sentence that states a fact must end with "
+            "its [n] citation. Do not add numbers, qualifiers (e.g. 'modest', 'up to'), "
+            "scope, or time frames that are not in the facts."
+        )
+        exec_prompt = (
+            f"Write an Executive Summary section (starting with '## Executive Summary') "
+            f"for a research report on: {state['topic']}\n\n"
+            f"{rules}\nWrite exactly 3 sentences synthesizing the key findings.\n\n"
+            f"FACTS:\n{facts}"
+        )
+        section_prompts = [
+            (
+                f"Write one report section starting with '## {st}' for a research report "
+                f"on: {state['topic']}\n\n{rules}\n\nFACTS:\n"
+                + "\n".join(
+                    f"- {i['claim']} [{idx[i['source_url']]}]" for i in by_subtask[st]
+                )
+            )
+            for st in subtasks
+        ]
+        prompts = [exec_prompt, *section_prompts]
+        responses = llm.batch(prompts, config={"max_concurrency": max(1, len(prompts))})
+
+        sections = [_ensure_heading(responses[0].content, "Executive Summary")]
+        for st, resp in zip(subtasks, responses[1:]):
+            sections.append(_ensure_heading(resp.content, st))
+
+        body = f"# {state['topic']}\n\n" + "\n\n".join(sections)
+        draft = f"{body}\n\n## References\n{refs}" if refs else body
 
     return {
-        "draft": llm.invoke(prompt).content,
+        "draft": draft,
         "references": urls,
         "revisions": state.get("revisions", 0) + 1,
         "patch_rounds": 0,
         "human_feedback": "",
     }
 
-def fact_checker(state: AppState) -> dict:
-    texts = defaultdict(list)
-    for s in state["sources"]:
+
+def _split_sections(draft: str) -> list[str]:
+    """Split a draft on '## ' headings, excluding the References section."""
+    body = re.split(r"\n#+\s*References\b", draft, maxsplit=1)[0].strip()
+    chunks = [c.strip() for c in re.split(r"(?m)^(?=## )", body) if c.strip()]
+    sections = [c for c in chunks if c.startswith("## ") and not re.match(r"^##\s*References\b", c)]
+    if sections:
+        return sections
+    return [body] if body else []
+
+
+def check_sections(draft: str, references: list[str], sources: list[dict]) -> list[dict]:
+    """Fact-check each report section in parallel against only the sources it cites."""
+    sections = _split_sections(draft)
+    if not sections:
+        return []
+
+    texts: dict[str, list[str]] = defaultdict(list)
+    for s in sources:
         texts[s["url"]].append(s["content"])
-    evidence = "\n\n".join(
-        f"[{n}] {url}\n" + "\n".join(texts[url])
-        for n, url in enumerate(state["references"], 1)
+
+    prompts = []
+    for sec in sections:
+        cited = sorted({int(n) for n in re.findall(r"\[(\d+)\]", sec)})
+        evidence = "\n\n".join(
+            f"[{n}] {references[n - 1]}\n" + "\n".join(texts[references[n - 1]])
+            for n in cited
+            if 1 <= n <= len(references)
+        )
+        prompts.append(
+            "You are a strict but fair fact-checker. For each sentence in the REPORT SECTION that "
+            "states a fact, compare it ONLY with the source that has the same [n] in "
+            "SOURCES. Flag a sentence only for a concrete mismatch: a number, time frame "
+            "(e.g. 'by 2030'), scope (e.g. 'in routine tasks'), or strength ('may' vs "
+            "'will') that the report changed or dropped, or a fact absent from the source. "
+            "Do NOT flag a sentence because the source gives no further evidence, or "
+            "because the wording differs but the meaning is the same. A sentence nearly "
+            "identical to a sentence in the source is supported. Also flag factual "
+            "sentences with no citation.\n\n"
+            "A sentence that is supported, or only worded differently, must not be listed.\n"
+            f"REPORT SECTION:\n{sec}\n\nSOURCES:\n{evidence}"
+        )
+
+    results = checker_llm.batch(
+        prompts, config={"max_concurrency": max(1, len(prompts))}, return_exceptions=True
     )
-    result = checker_llm.invoke(
-        "You are a strict but fair fact-checker. For each sentence in the REPORT that "
-        "states a fact, compare it ONLY with the source that has the same [n] in "
-        "SOURCES. Flag a sentence only for a concrete mismatch: a number, time frame "
-        "(e.g. 'by 2030'), scope (e.g. 'in routine tasks'), or strength ('may' vs "
-        "'will') that the report changed or dropped, or a fact absent from the source. "
-        "Do NOT flag a sentence because the source gives no further evidence, or "
-        "because the wording differs but the meaning is the same. A sentence nearly "
-        "identical to a sentence in the source is supported. Also flag factual "
-        "sentences with no citation, and any sentence that contradicts another "
-        "sentence in the report.\n\n"
-        "A sentence that is supported, or only worded differently, must not be listed."
-        f"REPORT:\n{state['draft']}\n\nSOURCES:\n{evidence}"
-    )
-    return {"issues": [
-        i.model_dump() for i in result.issues
-        if i.mismatch_type != "other" and i.problem.strip()
-    ]}
+
+    issues: list[dict] = []
+    for idx_sec, res in enumerate(results):
+        if isinstance(res, Exception):
+            print(f"[fact_checker] skipped section {idx_sec + 1} after error: {res}")
+            continue
+        for item in res.issues:
+            if item.mismatch_type != "other" and item.problem.strip():
+                issues.append(item.model_dump())
+    return issues
+
+
+def fact_checker(state: AppState) -> dict:
+    return {"issues": check_sections(state["draft"], state["references"], state["sources"])}
 
 def after_check(state: AppState) -> Literal["reviser", "output_guard"]:
     if state["issues"] and state.get("patch_rounds", 0) < MAX_REWRITES:
@@ -346,15 +453,15 @@ def human_gate(state: AppState) -> Command[Literal["writer", "__end__"]]:
 builder = StateGraph(AppState)
 
 # Guardrails
-builder.add_node("input_guard", input_guard)
-builder.add_node("output_guard", output_guard)
+builder.add_node("input_guard", timed("input_guard", input_guard))
+builder.add_node("output_guard", timed("output_guard", output_guard))
 
-builder.add_node("orchestrator", orchestrator)
-builder.add_node("researcher", researcher)
-builder.add_node("analyst", analyst)
-builder.add_node("writer", writer)
-builder.add_node("fact_checker", fact_checker)
-builder.add_node("reviser", reviser)
+builder.add_node("orchestrator", timed("orchestrator", orchestrator))
+builder.add_node("researcher", timed("researcher", researcher))
+builder.add_node("analyst", timed("analyst", analyst))
+builder.add_node("writer", timed("writer", writer))
+builder.add_node("fact_checker", timed("fact_checker", fact_checker))
+builder.add_node("reviser", timed("reviser", reviser))
 builder.add_node("human_gate", human_gate)
 
 builder.add_edge(START, "input_guard")

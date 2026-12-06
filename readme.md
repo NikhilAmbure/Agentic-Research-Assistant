@@ -181,5 +181,6 @@ Python, LangGraph, LangChain, OpenAI (`gpt-4o-mini`), Tavily Search API, Pydanti
 ## Known limitations
 
 - The fact-checker is an LLM, not ground truth. It verifies against the retrieved snippets, which are capped in length, not against the full web page.
+- Sections are fact-checked independently in parallel, so cross-section contradictions are no longer checked.
 - A run takes a couple of minutes today. Sequential writer and checker calls dominate the time.
 - Claims that stay unresolved after the revision rounds are not hidden. They reach the human gate as warnings.

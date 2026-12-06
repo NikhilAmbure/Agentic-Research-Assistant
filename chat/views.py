@@ -48,5 +48,7 @@ class ResearchReviewView(APIView):
             return Response({"detail": "Unknown thread_id"}, status=404)
         if info["status"] != "awaiting_review":
             return Response({"detail": "Not awaiting review", "status": info["status"]}, status=409)
+        if not cache.add(f"review_lock:{thread_id}", 1, 300):
+            return Response({"detail": "Review already in progress"}, status=409)
         resume_research.delay(str(thread_id), s.validated_data["action"], s.validated_data.get("feedback", ""))
         return Response({"thread_id": str(thread_id), "status": "running"}, status=202)
