@@ -4,7 +4,12 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Agentic Research Assistant</title>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.2/marked.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.2/marked.min.js"
+    integrity="sha512-xeUh+KxNyTufZOje++oQHstlMQ8/rpyzPuM+gjMFYK3z5ILJGE7l2NvYL+XfliKURMpBIKKp1XoPN/qswlSMFA=="
+    crossorigin="anonymous"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.5.2/purify.min.js"
+    integrity="sha512-Ox8gQkEexuV60jcMycUagqMSuE+FDd0q2wwmovMYZNjWF3MmftpvKmdw++mtptUELiIUlQJMJ5G8P0RQ9Ju0Zg=="
+    crossorigin="anonymous"></script>
   <style>
     :root {
       --bg: #f8fafc;
@@ -231,6 +236,20 @@
       return steps.map(s => STEP_LABELS[s] || s).join(", ");
     }
 
+    // Drafts quote untrusted web content, so never insert their HTML unsanitized.
+    // If either library failed to load, fall back to plain text.
+    function renderMarkdown(container, markdown) {
+      if (window.marked && window.DOMPurify && DOMPurify.isSupported) {
+        container.innerHTML = DOMPurify.sanitize(marked.parse(markdown), {
+          USE_PROFILES: { html: true },
+          FORBID_TAGS: ["style", "form", "input", "button", "textarea", "select", "img"],
+          FORBID_ATTR: ["style", "id", "class"]
+        });
+      } else {
+        container.textContent = markdown;
+      }
+    }
+
     function renderWarnings(container, warnings) {
       container.innerHTML = "";
       (warnings || []).forEach(w => {
@@ -284,14 +303,14 @@
         reviewCard.classList.remove("hidden");
         renderWarnings(warningsBox, data.warnings);
         renderIssues(issuesBox, data.unresolved_issues);
-        draftViewer.innerHTML = marked.parse(data.draft || "");
+        renderMarkdown(draftViewer, data.draft || "");
       } else if (data.status === "approved") {
         stopPolling();
         stepText.textContent = "Completed";
         finalCard.classList.remove("hidden");
         finalMarkdown = data.report || "";
         renderWarnings(finalWarningsBox, data.warnings);
-        finalViewer.innerHTML = marked.parse(finalMarkdown);
+        renderMarkdown(finalViewer, finalMarkdown);
         loadPastRuns();
       } else if (data.status === "blocked") {
         stopPolling();
