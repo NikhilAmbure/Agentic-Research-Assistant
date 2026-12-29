@@ -1,9 +1,10 @@
 
-from django.core import serializers
+from rest_framework import serializers
 
 
 class StartSerializer(serializers.Serializer):
     topic = serializers.CharField(min_length=5, max_length=300)
+    refresh = serializers.BooleanField(required=False, default=False)
 
 
 class ReviewSerializer(serializers.Serializer):

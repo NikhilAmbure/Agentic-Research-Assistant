@@ -1,8 +1,44 @@
-
-venv/
+# Secrets and local settings
 .env
+.env.*
+!.env.example
+
+# Virtual environments
+venv/
+.venv/
+
+# Python
 __pycache__/
-*.pyc
+*.py[cod]
+*.egg-info/
+
+# Test and tool caches
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# Django
 db.sqlite3
-report.md
+db.sqlite3-*
+staticfiles/
+
+# Celery
+celerybeat-schedule*
+celerybeat.pid
+
+# Logs
+*.log
+
+# Editors and OS
+.vscode/
+.idea/
+*.swp
+.DS_Store
+.claude/settings.local.json
+
+# Local notes and generated reports
 notes.txt
+report.md

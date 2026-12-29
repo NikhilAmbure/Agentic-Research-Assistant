@@ -1,0 +1,142 @@
+[
+  {
+    "id": "num_1",
+    "source_text": "Global AI software spending reached $185 billion in 2024.",
+    "report_sentence": "Global AI software spending reached $210 billion in 2024 [1].",
+    "expected_flag": true,
+    "mismatch_type": "number"
+  },
+  {
+    "id": "num_2",
+    "source_text": "Developer productivity improved by 12% in controlled trials.",
+    "report_sentence": "Developer productivity improved by 40% in controlled trials [1].",
+    "expected_flag": true,
+    "mismatch_type": "number"
+  },
+  {
+    "id": "num_3",
+    "source_text": "The survey polled 1,200 engineering managers across North America.",
+    "report_sentence": "The survey polled 12,000 engineering managers across North America [1].",
+    "expected_flag": true,
+    "mismatch_type": "number"
+  },
+  {
+    "id": "tf_1",
+    "source_text": "Analysts project 30% of routine coding tasks will be automated by 2030.",
+    "report_sentence": "Analysts project 30% of routine coding tasks are automated today [1].",
+    "expected_flag": true,
+    "mismatch_type": "time_frame"
+  },
+  {
+    "id": "tf_2",
+    "source_text": "Between 2021 and 2023, cloud migration budgets grew steadily.",
+    "report_sentence": "Cloud migration budgets grew steadily in 2025 [1].",
+    "expected_flag": true,
+    "mismatch_type": "time_frame"
+  },
+  {
+    "id": "scope_1",
+    "source_text": "AI coding assistants reduced boilerplate time for junior developers on frontend tasks.",
+    "report_sentence": "AI coding assistants eliminated coding work for all software engineers [1].",
+    "expected_flag": true,
+    "mismatch_type": "scope"
+  },
+  {
+    "id": "scope_2",
+    "source_text": "The pilot program was limited to internal support teams in Europe.",
+    "report_sentence": "The program was deployed globally across all customer-facing teams [1].",
+    "expected_flag": true,
+    "mismatch_type": "scope"
+  },
+  {
+    "id": "scope_3",
+    "source_text": "Open-source models matched proprietary baselines on Python unit-test generation.",
+    "report_sentence": "Open-source models outperformed proprietary models on every software benchmark [1].",
+    "expected_flag": true,
+    "mismatch_type": "scope"
+  },
+  {
+    "id": "uncited_1",
+    "source_text": "Enterprise adoption of RAG pipelines doubled year-over-year.",
+    "report_sentence": "Enterprise adoption of RAG pipelines doubled year-over-year.",
+    "expected_flag": true,
+    "mismatch_type": "uncited"
+  },
+  {
+    "id": "uncited_2",
+    "source_text": "Automated code review tools catch common null-pointer bugs.",
+    "report_sentence": "Automated code review tools catch common null-pointer bugs.",
+    "expected_flag": true,
+    "mismatch_type": "uncited"
+  },
+  {
+    "id": "nis_1",
+    "source_text": "Latency dropped after moving inference to dedicated GPUs.",
+    "report_sentence": "Latency dropped and the company cut its AWS bill in half [1].",
+    "expected_flag": true,
+    "mismatch_type": "not_in_source"
+  },
+  {
+    "id": "nis_2",
+    "source_text": "The framework supports Python 3.12 and Postgres checkpoints.",
+    "report_sentence": "The framework supports Python 3.12 and includes built-in Kubernetes autoscaling [1].",
+    "expected_flag": true,
+    "mismatch_type": "not_in_source"
+  },
+  {
+    "id": "ok_1",
+    "source_text": "Global AI software spending reached $185 billion in 2024.",
+    "report_sentence": "Worldwide expenditure on AI software totaled $185 billion in 2024 [1].",
+    "expected_flag": false,
+    "mismatch_type": "ok"
+  },
+  {
+    "id": "ok_2",
+    "source_text": "Developer productivity improved by 12% in controlled trials.",
+    "report_sentence": "Controlled studies showed a 12% gain in developer productivity [1].",
+    "expected_flag": false,
+    "mismatch_type": "ok"
+  },
+  {
+    "id": "ok_3",
+    "source_text": "Analysts project 30% of routine coding tasks will be automated by 2030.",
+    "report_sentence": "By 2030, 30% of routine programming tasks are projected to be automated [1].",
+    "expected_flag": false,
+    "mismatch_type": "ok"
+  },
+  {
+    "id": "ok_4",
+    "source_text": "The pilot program was limited to internal support teams in Europe.",
+    "report_sentence": "Only internal European support teams participated in the pilot [1].",
+    "expected_flag": false,
+    "mismatch_type": "ok"
+  },
+  {
+    "id": "ok_5",
+    "source_text": "Enterprise adoption of RAG pipelines doubled year-over-year.",
+    "report_sentence": "Year-over-year, enterprise use of RAG pipelines grew twofold [1].",
+    "expected_flag": false,
+    "mismatch_type": "ok"
+  },
+  {
+    "id": "ok_6",
+    "source_text": "Latency dropped after moving inference to dedicated GPUs.",
+    "report_sentence": "Moving inference onto dedicated GPUs reduced latency [1].",
+    "expected_flag": false,
+    "mismatch_type": "ok"
+  },
+  {
+    "id": "ok_7",
+    "source_text": "The survey polled 1,200 engineering managers across North America.",
+    "report_sentence": "Across North America, 1,200 engineering managers were surveyed [1].",
+    "expected_flag": false,
+    "mismatch_type": "ok"
+  },
+  {
+    "id": "ok_8",
+    "source_text": "Open-source models matched proprietary baselines on Python unit-test generation.",
+    "report_sentence": "On Python unit-test generation, open-source models performed on par with proprietary baselines [1].",
+    "expected_flag": false,
+    "mismatch_type": "ok"
+  }
+]

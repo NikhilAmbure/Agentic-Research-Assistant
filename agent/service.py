@@ -11,8 +11,11 @@ from psycopg_pool import ConnectionPool
 
 from .graph import build_graph
 
-def thread_config(thread_id: str) -> dict:
-    return {"configurable": {"thread_id": str(thread_id)}, "max_concurrency": 10}
+def thread_config(thread_id: str, callbacks: list | None = None) -> dict:
+    cfg = {"configurable": {"thread_id": str(thread_id)}, "max_concurrency": 10}
+    if callbacks:
+        cfg["callbacks"] = callbacks
+    return cfg
 
 
 _pool = None
@@ -37,11 +40,16 @@ def close_pool():
 
 
 def research_status(thread_id: str) -> dict | None:
+    err = cache.get(f"research_error:{thread_id}")
+    if err:
+        return {"status": "failed", "error": err}
     snap = get_graph().get_state(thread_config(thread_id))
     values = snap.values or {}
     if not values and not snap.next:
         return {"status": "queued"} if cache.get(f"research:{thread_id}") else None
     if snap.next:
+        if cache.get(f"review_lock:{thread_id}"):
+            return {"status": "running", "step": list(snap.next)}
         for task in snap.tasks:
             if task.interrupts:
                 return {"status": "awaiting_review", **task.interrupts[0].value}
