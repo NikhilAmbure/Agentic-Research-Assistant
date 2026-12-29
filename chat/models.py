@@ -25,6 +25,9 @@ class ResearchRun(models.Model):
     )
     tavily_searches = models.PositiveIntegerField(default=0)
     from_cache = models.BooleanField(default=False)
+    # Snapshot for cache hits, which have no checkpoint of their own to read from.
+    report = models.TextField(blank=True, default="")
+    warnings = models.JSONField(blank=True, default=list)
 
     class Meta:
         ordering = ["-created_at"]

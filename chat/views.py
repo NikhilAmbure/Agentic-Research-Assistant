@@ -15,6 +15,17 @@ from .serializers import ReviewSerializer, StartSerializer
 from .tasks import resume_research, retry_research, run_research, topic_cache_key
 
 
+def _run_status(thread_id: str, run: ResearchRun | None) -> dict | None:
+    """Status of a run, trusting a failure recorded in the database.
+
+    The cached error expires, and the checkpoint of a run that failed partway
+    is indistinguishable from one still running.
+    """
+    if run is not None and run.status == "failed":
+        return {"status": "failed", "error": run.error}
+    return research_status(thread_id)
+
+
 class OptionalAuthPermission(BasePermission):
     """Require authentication only when settings.REQUIRE_AUTH is True."""
 
@@ -78,6 +89,8 @@ class ResearchStartView(APIView):
                 topic=topic,
                 status="approved",
                 from_cache=True,
+                report=cached.get("report") or "",
+                warnings=cached.get("warnings", []),
             )
             return Response(
                 {
@@ -114,24 +127,20 @@ class ResearchDetailView(APIView):
             run = qs.first()
 
         if run and run.from_cache:
-            cached = cache.get(topic_cache_key(run.topic)) or {}
             return Response(
                 {
                     "thread_id": str(thread_id),
                     "status": "approved",
                     "from_cache": True,
-                    "report": cached.get("report"),
-                    "warnings": cached.get("warnings", []),
+                    "report": run.report,
+                    "warnings": run.warnings,
                     "usage": run.usage_dict(),
                 }
             )
 
-        info = research_status(str(thread_id))
+        info = _run_status(str(thread_id), run)
         if info is None:
-            if run and run.status == "failed":
-                info = {"status": "failed", "error": run.error}
-            else:
-                return Response({"detail": "Unknown thread_id"}, status=404)
+            return Response({"detail": "Unknown thread_id"}, status=404)
 
         if run is not None:
             info["usage"] = run.usage_dict()
@@ -142,13 +151,16 @@ class ResearchReviewView(APIView):
     permission_classes = [OptionalAuthPermission]
 
     def post(self, request, thread_id):
+        qs = ResearchRun.objects.filter(thread_id=thread_id)
         if settings.REQUIRE_AUTH:
-            if not ResearchRun.objects.filter(thread_id=thread_id, owner=request.user).exists():
-                return Response({"detail": "Unknown thread_id"}, status=404)
+            qs = qs.filter(owner=request.user)
+        run = qs.first()
+        if settings.REQUIRE_AUTH and run is None:
+            return Response({"detail": "Unknown thread_id"}, status=404)
 
         s = ReviewSerializer(data=request.data)
         s.is_valid(raise_exception=True)
-        info = research_status(str(thread_id))
+        info = _run_status(str(thread_id), run)
         if info is None:
             return Response({"detail": "Unknown thread_id"}, status=404)
         if info["status"] != "awaiting_review":
@@ -172,7 +184,7 @@ class ResearchRetryView(APIView):
         if run is None:
             return Response({"detail": "Unknown thread_id"}, status=404)
 
-        info = research_status(str(thread_id))
+        info = _run_status(str(thread_id), run)
         effective_status = info["status"] if info else run.status
         if effective_status != "failed":
             return Response(

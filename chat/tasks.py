@@ -53,10 +53,18 @@ def _sync_run(thread_id: str, prompt_tokens: int = 0, completion_tokens: int = 0
             )
 
 
-def _record_failure(thread_id: str, exc: Exception) -> None:
+def _record_failure(thread_id: str, exc: Exception, cb: UsageCallback) -> None:
+    """Mark the run failed, keeping the tokens it spent before failing."""
     err_name = type(exc).__name__
     cache.set(f"research_error:{thread_id}", err_name, 3600)
-    ResearchRun.objects.filter(thread_id=thread_id).update(status="failed", error=err_name)
+    ResearchRun.objects.filter(thread_id=thread_id).update(
+        status="failed",
+        error=err_name,
+        prompt_tokens=F("prompt_tokens") + cb.prompt_tokens,
+        completion_tokens=F("completion_tokens") + cb.completion_tokens,
+        estimated_cost_usd=F("estimated_cost_usd")
+        + compute_cost_usd(cb.prompt_tokens, cb.completion_tokens),
+    )
 
 
 @shared_task
@@ -66,7 +74,7 @@ def run_research(thread_id: str, topic: str):
     try:
         get_graph().invoke({"topic": topic}, thread_config(thread_id, callbacks=[cb]))
     except Exception as exc:
-        _record_failure(thread_id, exc)
+        _record_failure(thread_id, exc, cb)
         raise
     else:
         _sync_run(thread_id, cb.prompt_tokens, cb.completion_tokens)
@@ -80,7 +88,7 @@ def resume_research(thread_id: str, action: str, feedback: str = ""):
         resume = {"action": action, "feedback": feedback}
         get_graph().invoke(Command(resume=resume), thread_config(thread_id, callbacks=[cb]))
     except Exception as exc:
-        _record_failure(thread_id, exc)
+        _record_failure(thread_id, exc, cb)
         raise
     else:
         _sync_run(thread_id, cb.prompt_tokens, cb.completion_tokens)
@@ -101,7 +109,7 @@ def retry_research(thread_id: str):
         else:
             get_graph().invoke(None, thread_config(thread_id, callbacks=[cb]))
     except Exception as exc:
-        _record_failure(thread_id, exc)
+        _record_failure(thread_id, exc, cb)
         raise
     else:
         _sync_run(thread_id, cb.prompt_tokens, cb.completion_tokens)

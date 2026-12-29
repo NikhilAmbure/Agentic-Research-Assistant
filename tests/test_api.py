@@ -200,3 +200,78 @@ def test_demo_page_renders():
     resp = client.get("/demo/")
     assert resp.status_code == 200
     assert b"Agentic Research Assistant" in resp.content
+
+
+def test_failed_run_stays_failed_and_retryable_after_error_cache_expires(monkeypatch):
+    mock_delay = MagicMock()
+    monkeypatch.setattr(views.retry_research, "delay", mock_delay)
+    # What the checkpoint looks like once the cached error is gone.
+    monkeypatch.setattr(views, "research_status", lambda t: {"status": "running", "step": ["writer"]})
+
+    tid = uuid.uuid4()
+    ResearchRun.objects.create(
+        thread_id=tid, topic="Some topic", status="failed", error="TimeoutError"
+    )
+    client = APIClient()
+
+    detail = client.get(f"/api/research/{tid}/")
+    assert detail.data["status"] == "failed"
+    assert detail.data["error"] == "TimeoutError"
+    review = client.post(f"/api/research/{tid}/review/", {"action": "approve"}, format="json")
+    assert review.status_code == 409
+
+    assert client.post(f"/api/research/{tid}/retry/").status_code == 202
+    mock_delay.assert_called_once_with(str(tid))
+    # Once retried, the live checkpoint status is reported again.
+    assert client.get(f"/api/research/{tid}/").data["status"] == "running"
+
+
+def test_cached_run_keeps_report_after_cache_expires(monkeypatch):
+    monkeypatch.setattr(views.run_research, "delay", MagicMock())
+    cache.set(
+        tasks.topic_cache_key("ai agents"), {"report": "# Cached", "warnings": ["w1"]}, 3600
+    )
+    client = APIClient()
+    tid = client.post("/api/research/", {"topic": "ai agents"}, format="json").data["thread_id"]
+
+    cache.clear()
+    detail = client.get(f"/api/research/{tid}/")
+    assert detail.data["report"] == "# Cached"
+    assert detail.data["warnings"] == ["w1"]
+
+
+@pytest.mark.parametrize(
+    "run_task",
+    [
+        lambda tid: tasks.run_research(tid, "Some topic"),
+        lambda tid: tasks.resume_research(tid, "approve"),
+        lambda tid: tasks.retry_research(tid),
+    ],
+)
+def test_failed_tasks_record_usage(monkeypatch, run_task):
+    tid = uuid.uuid4()
+    ResearchRun.objects.create(thread_id=tid, topic="Some topic", prompt_tokens=100)
+
+    def fail_after_spending(_input, cfg):
+        cfg["callbacks"][0].prompt_tokens = 5000
+        cfg["callbacks"][0].completion_tokens = 1000
+        raise RuntimeError("boom")
+
+    fake_graph = SimpleNamespace(
+        get_state=lambda cfg: SimpleNamespace(values={}, next=()), invoke=fail_after_spending
+    )
+    monkeypatch.setattr(tasks, "get_graph", lambda: fake_graph)
+    with pytest.raises(RuntimeError):
+        run_task(str(tid))
+
+    run = ResearchRun.objects.get(thread_id=tid)
+    assert (run.status, run.error) == ("failed", "RuntimeError")
+    assert (run.prompt_tokens, run.completion_tokens) == (5100, 1000)
+    assert run.estimated_cost_usd == tasks.compute_cost_usd(5000, 1000)
+
+
+def test_demo_page_sanitizes_rendered_markdown():
+    html = APIClient().get("/demo/").content.decode()
+    assert "purify.min.js" in html
+    # marked output may only reach the page through the sanitizer.
+    assert html.count("marked.parse(") == html.count("DOMPurify.sanitize(marked.parse(") == 1
