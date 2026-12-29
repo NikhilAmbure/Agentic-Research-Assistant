@@ -11,7 +11,7 @@ cffi==2.1.1
 charset-normalizer==3.5.1
 cryptography==50.0.1
 distro==1.9.0
-Django==5.1.4
+Django==5.2.20
 django-cors-headers==4.6.0
 docstring_parser==0.18.0
 filetype==1.2.0
@@ -41,7 +41,7 @@ langchain-protocol==0.0.21
 langchain-tavily==0.2.18
 langchain-text-splitters==1.1.2
 langgraph==1.2.12
-langgraph-checkpoint==4.2.0
+langgraph-checkpoint==4.3.2
 langgraph-prebuilt==1.1.0
 langgraph-sdk==0.4.5
 langsmith==0.14.17
