@@ -40,7 +40,7 @@ def timed(name: str, fn):
 load_dotenv()
 # llm = ChatGoogleGenerativeAI(model="gemini-2.5-flash", temperature=0, max_output_tokens=8192)
 llm = ChatOpenAI(
-    model="gpt-4o-mini",
+    model="gpt-5.4-mini",
     temperature=0,
     max_tokens=8192,
     api_key=os.getenv("OPENAI_API_KEY")
@@ -89,7 +89,7 @@ class Patches(BaseModel):
 # Input Guardrail
 topic_llm = (
     ChatOpenAI(
-        model="gpt-4o-mini",
+        model="gpt-5.4-mini",
         temperature=0,
         max_tokens=256  
     )
@@ -120,9 +120,19 @@ def after_input(state: AppState) -> Literal["orchestrator", "__end__"]:
 
 EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
 PHONE = re.compile(r"\+?\d[\d\s().-]{8,}\d")
+# Years and ISO dates, alone or in a range ("2010 - 2020"), also match PHONE.
+_DATE = r"(?:19|20)\d{2}(?:-(?:0[1-9]|1[0-2])(?:-(?:0[1-9]|[12]\d|3[01]))?)?"
+DATES = re.compile(rf"{_DATE}(?:[\s().-]+{_DATE})*")
+
+
+def _has_contact_details(text: str) -> bool:
+    if EMAIL.search(text):
+        return True
+    return any(not DATES.fullmatch(m.group()) for m in PHONE.finditer(text))
+
 
 reviser_llm = (
-    ChatOpenAI(model="gpt-4o-mini", temperature=0, max_tokens=2048)
+    ChatOpenAI(model="gpt-5.4-mini", temperature=0, max_tokens=2048)
     .with_structured_output(Patches)
     .with_retry(stop_after_attempt=3)
 )
@@ -133,8 +143,10 @@ def _apply_patch(draft: str, sentence: str, replacement: str) -> tuple[str, bool
     words = core.split()
     if not words:
         return draft, False
-    pattern = r"\s+".join(re.escape(w) for w in words) + r"\s*\.?(?:\s*\[\d+\])*\s*\.?"
-    new, n = re.subn(pattern, lambda m: replacement.strip() + " ", draft)
+    # Whitespace is consumed only when a period or citation follows it, so the
+    # blank line before the next heading survives the patch.
+    pattern = r"\s+".join(re.escape(w) for w in words) + r"(?:\s*\.)?(?:\s*\[\d+\])*(?:\s*\.)?"
+    new, n = re.subn(pattern, lambda m: replacement.strip(), draft)
     return new, n >= 1
 
 def reviser(state: AppState) -> dict:
@@ -177,7 +189,7 @@ def reviser(state: AppState) -> dict:
 
 analyst_llm = (
     ChatOpenAI(
-        model="gpt-4o-mini",
+        model="gpt-5.4-mini",
         temperature=0.2,
         max_tokens=8192
     )
@@ -251,7 +263,7 @@ def analyst(state: AppState) -> dict:
     return {"insights": insights}
 
 checker_llm = (
-    ChatOpenAI(model="gpt-4o-mini", temperature=0, max_tokens=4096)
+    ChatOpenAI(model="gpt-5.4-mini", temperature=0, max_tokens=4096)
     .with_structured_output(FactCheck)
     .with_retry(stop_after_attempt=2)
 )
@@ -358,8 +370,16 @@ def _split_sections(draft: str) -> list[str]:
     return [body] if body else []
 
 
-def check_sections(draft: str, references: list[str], sources: list[dict]) -> list[dict]:
-    """Fact-check each report section in parallel against only the sources it cites."""
+def check_sections(
+    draft: str,
+    references: list[str],
+    sources: list[dict],
+    unchecked: list[str] | None = None,
+) -> list[dict]:
+    """Fact-check each report section in parallel against only the sources it cites.
+
+    Titles of sections whose check errored are appended to `unchecked`, if given.
+    """
     sections = _split_sections(draft)
     if not sections:
         return []
@@ -398,6 +418,8 @@ def check_sections(draft: str, references: list[str], sources: list[dict]) -> li
     for idx_sec, res in enumerate(results):
         if isinstance(res, Exception):
             print(f"[fact_checker] skipped section {idx_sec + 1} after error: {res}")
+            if unchecked is not None:
+                unchecked.append(sections[idx_sec].splitlines()[0].lstrip("# ").strip())
             continue
         for item in res.issues:
             if item.mismatch_type != "other" and item.problem.strip():
@@ -406,7 +428,9 @@ def check_sections(draft: str, references: list[str], sources: list[dict]) -> li
 
 
 def fact_checker(state: AppState) -> dict:
-    return {"issues": check_sections(state["draft"], state["references"], state["sources"])}
+    unchecked: list[str] = []
+    issues = check_sections(state["draft"], state["references"], state["sources"], unchecked)
+    return {"issues": issues, "unchecked_sections": unchecked}
 
 def after_check(state: AppState) -> Literal["reviser", "output_guard"]:
     if state["issues"] and state.get("patch_rounds", 0) < MAX_REWRITES:
@@ -423,11 +447,16 @@ def output_guard(state: AppState) -> dict:
     if bad:
         warnings.append(f"Cites references that don't exist: {bad}")
     scan = re.sub(r"https?://\S+", "", body)
-    if EMAIL.search(scan) or PHONE.search(scan):
+    if _has_contact_details(scan):
         warnings.append("Possible personal contact details in the report")
     if state["issues"]:
         warnings.append(
             f"{len(state['issues'])} claim(s) still unverified after {state['revisions'] - 1} revision(s)"
+        )
+    unchecked = state.get("unchecked_sections") or []
+    if unchecked:
+        warnings.append(
+            f"{len(unchecked)} section(s) could not be fact-checked: {'; '.join(unchecked)}"
         )
 
     ref_lines = "\n".join(f"[{n}] {refs[n - 1]}" for n in cited if 1 <= n <= len(refs))

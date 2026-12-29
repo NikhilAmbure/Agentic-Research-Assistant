@@ -287,3 +287,66 @@ def test_usage_callback_and_cost_and_cache_key():
     assert cost == Decimal("0.450000")
 
     assert topic_cache_key("  AI   Agents ") == topic_cache_key("ai agents")
+
+
+def test_apply_patch_preserves_following_heading():
+    for flagged in ("Foo grew fast.", "Foo grew fast. [1]", "Foo grew fast"):
+        draft = f"## A\n\n{flagged}\n\n## B\n\nBar [2]."
+        out, ok = ag._apply_patch(draft, flagged, "Foo grew 5% [1].")
+        assert ok is True
+        assert out == "## A\n\nFoo grew 5% [1].\n\n## B\n\nBar [2]."
+
+
+def test_apply_patch_keeps_space_before_next_sentence():
+    out, _ = ag._apply_patch("Foo grew fast. Bar fell [2].", "Foo grew fast.", "Foo grew 5% [1].")
+    assert out == "Foo grew 5% [1]. Bar fell [2]."
+
+
+def test_failed_fact_check_becomes_a_warning(monkeypatch):
+    monkeypatch.setattr(
+        ag,
+        "checker_llm",
+        SimpleNamespace(
+            batch=lambda prompts, config=None, return_exceptions=False: [
+                RuntimeError("rate limited"),
+                ag.FactCheck(issues=[]),
+            ]
+        ),
+    )
+    state = {
+        "draft": "# T\n\n## Risky Section\nClaim [1].\n\n## Fine Section\nClaim [1].",
+        "references": ["https://a.com"],
+        "sources": [],
+        "revisions": 1,
+    }
+    state.update(ag.fact_checker(state))
+    assert state["unchecked_sections"] == ["Risky Section"]
+    assert ag.output_guard(state)["warnings"] == [
+        "1 section(s) could not be fact-checked: Risky Section"
+    ]
+
+    # A later successful check clears the warning.
+    monkeypatch.setattr(
+        ag,
+        "checker_llm",
+        SimpleNamespace(
+            batch=lambda prompts, config=None, return_exceptions=False: [
+                ag.FactCheck(issues=[]) for _ in prompts
+            ]
+        ),
+    )
+    state.update(ag.fact_checker(state))
+    assert ag.output_guard(state)["warnings"] == []
+
+
+def test_contact_scan_ignores_dates_but_keeps_phones():
+    for text in ("in 2010 - 2020", "on 2024-01-15", "2015 2018 2021", "from 2024-01-15 - 2024-03-01"):
+        assert not ag._has_contact_details(text), text
+    for text in (
+        "call +1 555-123-4567",
+        "(555) 123-4567",
+        "between 2010 - 2020, call 555 123 4567",
+        "in 2020 555-123-4567",
+        "mail jane@example.com",
+    ):
+        assert ag._has_contact_details(text), text

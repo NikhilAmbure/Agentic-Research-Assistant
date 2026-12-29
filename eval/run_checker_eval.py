@@ -30,7 +30,10 @@ def main() -> None:
         url = "https://example.com/source"
         draft = f"## Section\n{case['report_sentence']}\n\n## References\n[1] {url}"
         sources = [{"subtask": "eval", "url": url, "title": "Eval", "content": case["source_text"]}]
-        issues = check_sections(draft, [url], sources)
+        unchecked: list[str] = []
+        issues = check_sections(draft, [url], sources, unchecked)
+        if unchecked:
+            raise SystemExit("A fact-check call failed; results would be skewed. Re-run the eval.")
         flagged = len(issues) > 0
         expected = case["expected_flag"]
 

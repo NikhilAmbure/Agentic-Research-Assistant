@@ -27,6 +27,7 @@ class AppState(TypedDict, total=False):
     draft: str
     references: list[str]   # URL order behind the [n] citations
     issues: list[Issue]     # latest fact-check findings
+    unchecked_sections: list[str]  # sections whose latest fact-check errored
     revisions: int          # number of drafts written so far
     blocked: str            # non-empty = request rejected, with the reason
     warnings: list[str]     # output-guard findings
